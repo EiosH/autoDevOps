@@ -1,0 +1,156 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  background: #14181f;
+  color: #dfe6ee;
+  font-family: "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100vh;
+  padding: 16px;
+}
+
+#game-container {
+  position: relative;
+  width: 960px;
+}
+
+#hud {
+  background: #1c222c;
+  border: 1px solid #2e3a4a;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  padding: 8px 12px;
+}
+
+#hud-title {
+  font-weight: bold;
+  letter-spacing: 2px;
+  color: #7fd1ff;
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+
+#hud-tanks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hud-tank {
+  flex: 1 1 170px;
+  background: #232b38;
+  border: 1px solid #33404f;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.hud-tank.dead {
+  opacity: 0.45;
+  filter: grayscale(0.8);
+}
+
+.hud-tank .name {
+  font-weight: bold;
+  font-size: 13px;
+}
+
+.hud-tank .role {
+  color: #8fa2b8;
+  font-size: 11px;
+}
+
+.hud-tank .hp-bar {
+  height: 8px;
+  background: #10151c;
+  border-radius: 4px;
+  overflow: hidden;
+  margin: 3px 0;
+}
+
+.hud-tank .hp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #37d16a, #7fe89b);
+  transition: width 0.15s linear;
+}
+
+.hud-tank .hp-fill.low {
+  background: linear-gradient(90deg, #d13737, #e88f7f);
+}
+
+.hud-tank .status-alive { color: #6fe07f; }
+.hud-tank .status-dead { color: #e06f6f; }
+
+#hud-controls {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #7488a0;
+}
+
+#game-canvas {
+  display: block;
+  background: #20283340;
+  border: 1px solid #2e3a4a;
+  border-radius: 0 0 8px 8px;
+  cursor: crosshair;
+}
+
+#game-over-screen {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 14, 20, 0.78);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 10;
+}
+
+#game-over-screen.hidden {
+  display: none;
+}
+
+#game-over-box {
+  background: #1c222c;
+  border: 1px solid #3a4a5e;
+  border-radius: 10px;
+  padding: 32px 48px;
+  text-align: center;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
+}
+
+#game-over-title {
+  font-size: 32px;
+  margin-bottom: 12px;
+  color: #ffcf5f;
+}
+
+#game-over-title.win { color: #6fe07f; }
+#game-over-title.lose { color: #e06f6f; }
+
+#game-over-message {
+  margin-bottom: 20px;
+  color: #aab8c8;
+  font-size: 14px;
+}
+
+#restart-btn {
+  background: #2f6fb2;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 10px 28px;
+  font-size: 16px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+#restart-btn:hover {
+  background: #3d84cf;
+}
