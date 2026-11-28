@@ -36,5 +36,9 @@ pending[search] = (
     + content[end + len(marker):]
 )
 
+client = Path(sys.argv[1]) / ".next/static/chunks/354-fe055eb932927f43.js"
+recovery = Path(__file__).with_name("recovery.js").read_text()
+pending[client] = recovery + "\n" + client.read_text()
+
 for path, content in pending.items():
     path.write_text(content)
