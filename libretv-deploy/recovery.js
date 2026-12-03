@@ -133,14 +133,7 @@
     return xhrSend.apply(this, args);
   };
 
-  function resume() {
-    if (document.visibilityState === "visible") void checkService();
-  }
-  document.addEventListener("visibilitychange", resume);
   document.addEventListener("DOMContentLoaded", () => {
     if (recovering) showRecovery();
   }, { once: true });
-  window.addEventListener("online", () => checkService());
-  setInterval(resume, 60000);
-  void checkService();
 })();
