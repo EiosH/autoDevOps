@@ -6,6 +6,12 @@
   let checking;
   let retryTimer;
   let recovering = false;
+  let userActivated = false;
+  function activate() {
+    userActivated = true;
+  }
+  window.addEventListener("pointerdown", activate, { capture: true, once: true });
+  window.addEventListener("keydown", activate, { capture: true, once: true });
 
   function showRecovery() {
     recovering = true;
@@ -74,7 +80,7 @@
   }
 
   window.fetch = async function fetchWithRecovery(input, options) {
-    if (!isApi(input)) return originalFetch(input, options);
+    if (!userActivated || !isApi(input)) return originalFetch(input, options);
     const method = (options?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
     const replay = method === "GET" || (method === "POST" && url.pathname === "/api/search");
@@ -115,7 +121,7 @@
     return xhrOpen.call(this, method, url, ...rest);
   };
   XMLHttpRequest.prototype.send = function (...args) {
-    if (!apiRequests.has(this)) return xhrSend.apply(this, args);
+    if (!userActivated || !apiRequests.has(this)) return xhrSend.apply(this, args);
     const slow = setTimeout(() => checkService(), 3000);
     const finished = () => {
       clearTimeout(slow);
