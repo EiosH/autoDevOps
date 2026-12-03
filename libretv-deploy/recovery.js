@@ -2,82 +2,145 @@
   if (typeof window === "undefined" || window.__libretvRecovery) return;
   window.__libretvRecovery = true;
   const originalFetch = window.fetch.bind(window);
-  let pending = 0;
-  let banner;
-  let message;
-  let failed = false;
+  let overlay;
+  let checking;
+  let retryTimer;
+  let recovering = false;
 
-  function showRecovery(unavailable) {
-    failed = unavailable;
-    if (!banner) {
-      banner = document.createElement("div");
-      banner.setAttribute("role", "status");
-      banner.setAttribute("aria-live", "polite");
-      banner.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:10000;width:calc(100% - 32px);max-width:540px;padding:16px 20px;border:1px solid #475569;border-radius:12px;background:#0f172a;color:#f8fafc;box-shadow:0 8px 30px #0005;font:14px/1.6 system-ui";
-      message = document.createElement("span");
-      const retry = document.createElement("button");
-      retry.textContent = "重新连接";
-      retry.style.cssText = "margin-left:12px;text-decoration:underline;color:#7dd3fc;cursor:pointer";
-      retry.addEventListener("click", () => window.location.reload());
-      banner.append(message, retry);
-      document.body.append(banner);
+  function showRecovery() {
+    recovering = true;
+    if (overlay || !document.body) return;
+    overlay = document.createElement("div");
+    overlay.setAttribute("role", "status");
+    overlay.setAttribute("aria-live", "polite");
+    overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgba(2,6,23,.94);color:#f8fafc;font:16px/1.7 system-ui;text-align:center;padding:24px";
+    const panel = document.createElement("div");
+    const title = document.createElement("div");
+    title.textContent = "服务苏醒中，请稍等";
+    title.style.cssText = "font-size:24px;font-weight:600;margin-bottom:12px";
+    const detail = document.createElement("div");
+    detail.textContent = "正在尝试恢复连接，恢复后将自动继续。";
+    const retry = document.createElement("button");
+    retry.textContent = "立即重试";
+    retry.style.cssText = "margin-top:24px;padding:10px 20px;border:1px solid #475569;border-radius:8px;background:#1e293b;color:#7dd3fc;cursor:pointer";
+    retry.addEventListener("click", () => checkService());
+    panel.append(title, detail, retry);
+    overlay.append(panel);
+    document.body.append(overlay);
+  }
+
+  function isApi(input) {
+    try {
+      const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
+      return url.origin === location.origin && url.pathname.startsWith("/api/");
+    } catch {
+      return false;
     }
-    message.textContent = unavailable
-      ? "暂时无法连接服务，请检查网络后重新连接。"
-      : "正在连接服务；免费服务器可能正在恢复，请稍候，系统会自动重试。";
+  }
+
+  // Only the independent status probe decides whether the entire service recovered.
+  function checkService() {
+    if (checking) return checking;
+    checking = (async () => {
+      const controller = new AbortController();
+      const slow = setTimeout(showRecovery, 3000);
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const response = await originalFetch("/api/status", {
+          cache: "no-store",
+          credentials: "same-origin",
+          signal: controller.signal
+        });
+        if (!response.ok) throw new Error("Service unavailable");
+        const status = await response.json();
+        if (typeof status.passwordRequired !== "boolean") throw new Error("Invalid service response");
+        recovering = false;
+        overlay?.remove();
+        overlay = undefined;
+        clearTimeout(retryTimer);
+        return true;
+      } catch {
+        showRecovery();
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => checkService(), 4000);
+        return false;
+      } finally {
+        clearTimeout(slow);
+        clearTimeout(timeout);
+        checking = undefined;
+      }
+    })();
+    return checking;
   }
 
   window.fetch = async function fetchWithRecovery(input, options) {
-    const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
-    if (url.origin !== location.origin || !url.pathname.startsWith("/api/")) {
-      return originalFetch(input, options);
-    }
-    // Limit automatic replay to read operations and read-only search requests.
+    if (!isApi(input)) return originalFetch(input, options);
     const method = (options?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
-    const retryable = method === "GET" || (method === "POST" && url.pathname === "/api/search");
-    const callerSignal = options?.signal || (input instanceof Request ? input.signal : undefined);
-    const deadline = Date.now() + 90000;
-    pending += 1;
-    const notice = setTimeout(() => showRecovery(false), 3000);
-    let recovered = false;
-    try {
-      while (true) {
-        callerSignal?.throwIfAborted();
-        const controller = new AbortController();
-        const abort = () => controller.abort(callerSignal.reason);
-        callerSignal?.addEventListener("abort", abort, { once: true });
-        const timeout = setTimeout(() => controller.abort(), 12000);
-        try {
-          const request = input instanceof Request ? input.clone() : input;
-          const response = await originalFetch(request, { ...options, signal: controller.signal });
-          const transient = [502, 503, 504].includes(response.status)
-            && !(response.headers.get("content-type") || "").includes("application/json");
-          if (!transient || !retryable) {
-            recovered = true;
-            return response;
-          }
-          await response.body?.cancel();
-        } catch (error) {
-          if (callerSignal?.aborted) throw error;
-          if (!retryable) throw error;
-        } finally {
-          clearTimeout(timeout);
-          callerSignal?.removeEventListener("abort", abort);
+    const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
+    const replay = method === "GET" || (method === "POST" && url.pathname === "/api/search");
+    const signal = options?.signal || (input instanceof Request ? input.signal : undefined);
+    const deadline = Date.now() + 120000;
+    while (true) {
+      signal?.throwIfAborted();
+      const slow = setTimeout(() => checkService(), 3000);
+      try {
+        const request = input instanceof Request ? input.clone() : input;
+        const response = await originalFetch(request, options);
+        const html = (response.headers.get("content-type") || "").includes("text/html");
+        if (![502, 503, 504].includes(response.status) && !(html && url.pathname !== "/api/proxy")) {
+          return response;
         }
-        if (Date.now() >= deadline) throw new Error("服务暂时无法连接，请稍后重试");
-        showRecovery(false);
-        await new Promise(resolve => setTimeout(resolve, 3000));
+        void checkService();
+        if (!replay) return response;
+        await response.body?.cancel();
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        void checkService();
+        if (!replay) throw error;
+      } finally {
+        clearTimeout(slow);
       }
-    } catch (error) {
-      if (!callerSignal?.aborted) showRecovery(true);
-      throw error;
-    } finally {
-      clearTimeout(notice);
-      pending -= 1;
-      if (!pending && (recovered || !failed)) {
-        banner?.remove();
-        banner = undefined;
-      }
+      if (Date.now() >= deadline) throw new Error("服务苏醒中，请稍等后重试");
+      await new Promise(resolve => setTimeout(resolve, 4000));
     }
   };
+
+  // hls.js and other XMLHttpRequest users also trigger the shared recovery state.
+  const xhrOpen = XMLHttpRequest.prototype.open;
+  const xhrSend = XMLHttpRequest.prototype.send;
+  const apiRequests = new WeakSet();
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    apiRequests.delete(this);
+    if (isApi(String(url))) apiRequests.add(this);
+    return xhrOpen.call(this, method, url, ...rest);
+  };
+  XMLHttpRequest.prototype.send = function (...args) {
+    if (!apiRequests.has(this)) return xhrSend.apply(this, args);
+    const slow = setTimeout(() => checkService(), 3000);
+    const finished = () => {
+      clearTimeout(slow);
+      this.removeEventListener("loadend", finished);
+      this.removeEventListener("abort", cancelled);
+      if (this.status === 0 || [502, 503, 504].includes(this.status)) void checkService();
+    };
+    const cancelled = () => {
+      clearTimeout(slow);
+      this.removeEventListener("loadend", finished);
+      this.removeEventListener("abort", cancelled);
+    };
+    this.addEventListener("loadend", finished);
+    this.addEventListener("abort", cancelled);
+    return xhrSend.apply(this, args);
+  };
+
+  function resume() {
+    if (document.visibilityState === "visible") void checkService();
+  }
+  document.addEventListener("visibilitychange", resume);
+  document.addEventListener("DOMContentLoaded", () => {
+    if (recovering) showRecovery();
+  }, { once: true });
+  window.addEventListener("online", () => checkService());
+  setInterval(resume, 60000);
+  void checkService();
 })();
