@@ -1,3 +1,4 @@
+import hashlib
 import sys
 from pathlib import Path
 
@@ -42,3 +43,15 @@ pending[client] = recovery + "\n" + client.read_text()
 
 for path, content in pending.items():
     path.write_text(content)
+
+# Content-hashed assets must get a new URL whenever their contents change.
+# Otherwise browsers keep the old immutable JavaScript after a redeployment.
+old_name = client.name
+new_name = "354-" + hashlib.sha256(client.read_bytes()).hexdigest()[:16] + ".js"
+client.rename(client.with_name(new_name))
+for path in (Path(sys.argv[1]) / ".next").rglob("*"):
+    if not path.is_file() or path.suffix not in {".js", ".json", ".html", ".rsc"}:
+        continue
+    text = path.read_text()
+    if old_name in text:
+        path.write_text(text.replace(old_name, new_name))

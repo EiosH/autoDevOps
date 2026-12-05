@@ -6,6 +6,7 @@
   let checking;
   let retryTimer;
   let recovering = false;
+  const waiting = new Set();
   let userActivated = false;
   function activate() {
     userActivated = true;
@@ -60,9 +61,11 @@
         if (!response.ok) throw new Error("Service unavailable");
         const status = await response.json();
         if (typeof status.passwordRequired !== "boolean") throw new Error("Invalid service response");
-        recovering = false;
-        overlay?.remove();
-        overlay = undefined;
+        if (!waiting.size) {
+          recovering = false;
+          overlay?.remove();
+          overlay = undefined;
+        }
         clearTimeout(retryTimer);
         return true;
       } catch {
@@ -88,7 +91,12 @@
     const deadline = Date.now() + 120000;
     while (true) {
       signal?.throwIfAborted();
-      const slow = setTimeout(() => checkService(), 3000);
+      const operation = {};
+      const slow = setTimeout(() => {
+        waiting.add(operation);
+        showRecovery();
+        void checkService();
+      }, 3000);
       try {
         const request = input instanceof Request ? input.clone() : input;
         const response = await originalFetch(request, options);
@@ -105,6 +113,8 @@
         if (!replay) throw error;
       } finally {
         clearTimeout(slow);
+        waiting.delete(operation);
+        if (!waiting.size && recovering) void checkService();
       }
       if (Date.now() >= deadline) throw new Error("服务苏醒中，请稍等后重试");
       await new Promise(resolve => setTimeout(resolve, 4000));
@@ -122,15 +132,24 @@
   };
   XMLHttpRequest.prototype.send = function (...args) {
     if (!userActivated || !apiRequests.has(this)) return xhrSend.apply(this, args);
-    const slow = setTimeout(() => checkService(), 3000);
+    const operation = {};
+    const slow = setTimeout(() => {
+      waiting.add(operation);
+      showRecovery();
+      void checkService();
+    }, 3000);
     const finished = () => {
       clearTimeout(slow);
+      waiting.delete(operation);
+      if (!waiting.size && recovering) void checkService();
       this.removeEventListener("loadend", finished);
       this.removeEventListener("abort", cancelled);
       if (this.status === 0 || [502, 503, 504].includes(this.status)) void checkService();
     };
     const cancelled = () => {
       clearTimeout(slow);
+      waiting.delete(operation);
+      if (!waiting.size && recovering) void checkService();
       this.removeEventListener("loadend", finished);
       this.removeEventListener("abort", cancelled);
     };
