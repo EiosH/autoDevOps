@@ -3,6 +3,9 @@
   window.__libretvRecovery = true;
   const originalFetch = window.fetch.bind(window);
   let overlay;
+  let countdownTimer;
+  let previousFocus;
+  const blockedElements = new Map();
   let checking;
   let retryTimer;
   let recovering = false;
@@ -18,22 +21,54 @@
     recovering = true;
     if (overlay || !document.body) return;
     overlay = document.createElement("div");
-    overlay.setAttribute("role", "status");
-    overlay.setAttribute("aria-live", "polite");
-    overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgba(2,6,23,.94);color:#f8fafc;font:16px/1.7 system-ui;text-align:center;padding:24px";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "服务苏醒中，请稍等");
+    overlay.tabIndex = -1;
+    overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgba(0,0,0,.28);font:14px/1.6 system-ui;text-align:center;padding:24px;touch-action:none";
     const panel = document.createElement("div");
+    panel.style.cssText = "box-sizing:border-box;width:280px;max-width:100%;padding:24px;border-radius:16px;background:rgba(255,255,255,.96);color:#262626;box-shadow:0 12px 40px #0003";
+    const loading = document.createElement("div");
+    loading.setAttribute("aria-hidden", "true");
+    loading.style.cssText = "box-sizing:border-box;width:28px;height:28px;margin:0 auto 16px;border:3px solid #ddd;border-top-color:#555;border-radius:50%";
+    loading.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: 900, iterations: Infinity });
     const title = document.createElement("div");
     title.textContent = "服务苏醒中，请稍等";
-    title.style.cssText = "font-size:24px;font-weight:600;margin-bottom:12px";
+    title.style.cssText = "font-size:16px;font-weight:600;margin-bottom:6px";
     const detail = document.createElement("div");
-    detail.textContent = "正在尝试恢复连接，恢复后将自动继续。";
-    const retry = document.createElement("button");
-    retry.textContent = "立即重试";
-    retry.style.cssText = "margin-top:24px;padding:10px 20px;border:1px solid #475569;border-radius:8px;background:#1e293b;color:#7dd3fc;cursor:pointer";
-    retry.addEventListener("click", () => checkService());
-    panel.append(title, detail, retry);
+    detail.style.cssText = "color:#737373;font-variant-numeric:tabular-nums";
+    const deadline = Date.now() + 12000;
+    function updateCountdown() {
+      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      detail.textContent = seconds > 0 ? "预计 " + seconds + " s 后恢复" : "恢复时间比预计稍长，请稍等";
+      if (!seconds) clearInterval(countdownTimer);
+    }
+    updateCountdown();
+    countdownTimer = setInterval(updateCountdown, 250);
+    panel.append(loading, title, detail);
     overlay.append(panel);
+    previousFocus = document.activeElement;
+    for (const element of document.body.children) {
+      blockedElements.set(element, element.inert);
+      element.inert = true;
+    }
     document.body.append(overlay);
+    overlay.addEventListener("keydown", event => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    overlay.addEventListener("wheel", event => event.preventDefault(), { passive: false });
+    overlay.focus({ preventScroll: true });
+  }
+
+  function hideRecovery() {
+    clearInterval(countdownTimer);
+    for (const [element, inert] of blockedElements) element.inert = inert;
+    blockedElements.clear();
+    overlay?.remove();
+    overlay = undefined;
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    previousFocus = undefined;
   }
 
   function isApi(input) {
@@ -63,8 +98,7 @@
         if (typeof status.passwordRequired !== "boolean") throw new Error("Invalid service response");
         if (!waiting.size) {
           recovering = false;
-          overlay?.remove();
-          overlay = undefined;
+          hideRecovery();
         }
         clearTimeout(retryTimer);
         return true;
