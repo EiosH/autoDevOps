@@ -85,7 +85,7 @@
     if (checking) return checking;
     checking = (async () => {
       const controller = new AbortController();
-      const slow = setTimeout(showRecovery, 3000);
+      const slow = setTimeout(showRecovery, 1000);
       const timeout = setTimeout(() => controller.abort(), 8000);
       try {
         const response = await originalFetch("/api/status", {
@@ -117,7 +117,12 @@
   }
 
   window.fetch = async function fetchWithRecovery(input, options) {
-    if (!userActivated || !isApi(input)) return originalFetch(input, options);
+    const requestUrl = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
+    const headers = new Headers(options?.headers || (input instanceof Request ? input.headers : undefined));
+    const navigation = requestUrl.origin === location.origin &&
+      (requestUrl.searchParams.has("_rsc") || headers.get("RSC") === "1") &&
+      !headers.has("Next-Router-Prefetch") && !headers.has("Next-Router-Segment-Prefetch");
+    if (!userActivated || (!isApi(input) && !navigation)) return originalFetch(input, options);
     const method = (options?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
     const replay = method === "GET" || (method === "POST" && url.pathname === "/api/search");
@@ -130,7 +135,7 @@
         waiting.add(operation);
         showRecovery();
         void checkService();
-      }, 3000);
+      }, 1000);
       try {
         const request = input instanceof Request ? input.clone() : input;
         const response = await originalFetch(request, options);
@@ -171,7 +176,7 @@
       waiting.add(operation);
       showRecovery();
       void checkService();
-    }, 3000);
+    }, 1000);
     const finished = () => {
       clearTimeout(slow);
       waiting.delete(operation);
@@ -191,6 +196,44 @@
     this.addEventListener("abort", cancelled);
     return xhrSend.apply(this, args);
   };
+
+  let navigationWait;
+  function finishNavigation() {
+    if (!navigationWait) return;
+    clearTimeout(navigationWait.timer);
+    waiting.delete(navigationWait);
+    navigationWait = undefined;
+    if (!waiting.size && recovering) void checkService();
+  }
+  document.addEventListener("click", event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+    const destination = new URL(link.href, location.href);
+    if (destination.origin !== location.origin ||
+        destination.pathname + destination.search === location.pathname + location.search) return;
+    userActivated = true;
+    finishNavigation();
+    const operation = {};
+    navigationWait = operation;
+    operation.timer = setTimeout(() => {
+      waiting.add(operation);
+      showRecovery();
+      void checkService();
+    }, 1000);
+  }, true);
+  // Next.js commits client-side navigation through the History API.
+  for (const method of ["pushState", "replaceState"]) {
+    const original = history[method];
+    history[method] = function (...args) {
+      const before = location.href;
+      const result = original.apply(this, args);
+      if (location.href !== before) finishNavigation();
+      return result;
+    };
+  }
+  window.addEventListener("pageshow", finishNavigation);
+  window.addEventListener("popstate", finishNavigation);
 
   document.addEventListener("DOMContentLoaded", () => {
     if (recovering) showRecovery();
