@@ -11,7 +11,7 @@
   let recovering = false;
   const waiting = new Set();
   const idleThreshold = 15 * 60 * 1000;
-  const recoveryDelay = 3000;
+  const recoveryDelay = 2000;
   const activityKey = "libretv-server-response-at";
   let lastResponseAt = 0;
   function recordResponse() {
