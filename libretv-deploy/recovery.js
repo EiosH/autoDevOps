@@ -10,6 +10,26 @@
   let retryTimer;
   let recovering = false;
   const waiting = new Set();
+  const idleThreshold = 15 * 60 * 1000;
+  const recoveryDelay = 3000;
+  const activityKey = "libretv-server-response-at";
+  let lastResponseAt = 0;
+  function recordResponse() {
+    lastResponseAt = Date.now();
+    try { localStorage.setItem(activityKey, String(lastResponseAt)); } catch {}
+  }
+  function mightBeAsleep() {
+    try {
+      const stored = Number(localStorage.getItem(activityKey));
+      if (stored > 0 && stored <= Date.now()) lastResponseAt = Math.max(lastResponseAt, stored);
+    } catch {}
+    return !lastResponseAt || Date.now() - lastResponseAt >= idleThreshold;
+  }
+  function observeResponse(response) {
+    if (![502, 503, 504].includes(response.status) &&
+        !(response.headers.get("content-type") || "").includes("text/html")) recordResponse();
+    return response;
+  }
   let userActivated = false;
   function activate() {
     userActivated = true;
@@ -85,7 +105,7 @@
     if (checking) return checking;
     checking = (async () => {
       const controller = new AbortController();
-      const slow = setTimeout(showRecovery, 1000);
+      const slow = setTimeout(showRecovery, recoveryDelay);
       const timeout = setTimeout(() => controller.abort(), 8000);
       try {
         const response = await originalFetch("/api/status", {
@@ -96,6 +116,7 @@
         if (!response.ok) throw new Error("Service unavailable");
         const status = await response.json();
         if (typeof status.passwordRequired !== "boolean") throw new Error("Invalid service response");
+        recordResponse();
         if (!waiting.size) {
           recovering = false;
           hideRecovery();
@@ -122,7 +143,11 @@
     const navigation = requestUrl.origin === location.origin &&
       (requestUrl.searchParams.has("_rsc") || headers.get("RSC") === "1") &&
       !headers.has("Next-Router-Prefetch") && !headers.has("Next-Router-Segment-Prefetch");
-    if (!userActivated || (!isApi(input) && !navigation)) return originalFetch(input, options);
+    const serviceRequest = isApi(input) || navigation;
+    if (!serviceRequest) return originalFetch(input, options);
+    if (!userActivated || (!recovering && !mightBeAsleep())) {
+      return originalFetch(input, options).then(observeResponse);
+    }
     const method = (options?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
     const replay = method === "GET" || (method === "POST" && url.pathname === "/api/search");
@@ -135,12 +160,13 @@
         waiting.add(operation);
         showRecovery();
         void checkService();
-      }, 1000);
+      }, recoveryDelay);
       try {
         const request = input instanceof Request ? input.clone() : input;
         const response = await originalFetch(request, options);
         const html = (response.headers.get("content-type") || "").includes("text/html");
         if (![502, 503, 504].includes(response.status) && !(html && url.pathname !== "/api/proxy")) {
+          observeResponse(response);
           return response;
         }
         void checkService();
@@ -170,13 +196,21 @@
     return xhrOpen.call(this, method, url, ...rest);
   };
   XMLHttpRequest.prototype.send = function (...args) {
-    if (!userActivated || !apiRequests.has(this)) return xhrSend.apply(this, args);
+    if (!apiRequests.has(this)) return xhrSend.apply(this, args);
+    if (!userActivated || (!recovering && !mightBeAsleep())) {
+      const record = () => {
+        this.removeEventListener("loadend", record);
+        if (this.status > 0 && ![502, 503, 504].includes(this.status)) recordResponse();
+      };
+      this.addEventListener("loadend", record);
+      return xhrSend.apply(this, args);
+    }
     const operation = {};
     const slow = setTimeout(() => {
       waiting.add(operation);
       showRecovery();
       void checkService();
-    }, 1000);
+    }, recoveryDelay);
     const finished = () => {
       clearTimeout(slow);
       waiting.delete(operation);
@@ -184,6 +218,7 @@
       this.removeEventListener("loadend", finished);
       this.removeEventListener("abort", cancelled);
       if (this.status === 0 || [502, 503, 504].includes(this.status)) void checkService();
+      else recordResponse();
     };
     const cancelled = () => {
       clearTimeout(slow);
@@ -214,13 +249,14 @@
         destination.pathname + destination.search === location.pathname + location.search) return;
     userActivated = true;
     finishNavigation();
+    if (!recovering && !mightBeAsleep()) return;
     const operation = {};
     navigationWait = operation;
     operation.timer = setTimeout(() => {
       waiting.add(operation);
       showRecovery();
       void checkService();
-    }, 1000);
+    }, recoveryDelay);
   }, true);
   // Next.js commits client-side navigation through the History API.
   for (const method of ["pushState", "replaceState"]) {
